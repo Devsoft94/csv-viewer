@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSV Viewer</title>
+  <style>
+    :root{--bg:#fafafa;--card:#ffffff;--muted:#777;--accent:#007bff}
+    html,body{height:100%;}
+    body { font-family: Inter, Roboto, Arial, sans-serif; padding: 28px; background: var(--bg); color:#111; }
+    h2{margin:0 0 12px 0;font-weight:600}
+    .u-row{display:flex;gap:12px;align-items:center;margin-top:8px}
+    input[type=file]{padding:8px;border-radius:8px;background:transparent}
+    #columnSelector{margin-top:16px;padding:12px;border-radius:8px;background:var(--card);box-shadow:0 1px 3px rgba(16,24,40,0.04);border:1px solid #eee}
+    .cols{display:flex;flex-wrap:wrap;gap:8px}
+    .col-chip{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:999px;border:1px solid #e6e6e6;background:#fbfbfb}
+    button { padding: 8px 12px; border: 0; border-radius: 8px; background: var(--accent); color: white; cursor: pointer; font-weight:600 }
+    button:disabled{opacity:0.6;cursor:not-allowed}
+    table { border-collapse: collapse; width: 100%; margin-top: 16px; background: var(--card); border-radius:8px; overflow:hidden }
+    thead th{background:#f7f7f8;padding:12px;text-align:left;font-weight:600;border-bottom:1px solid #eee}
+    tbody td{padding:10px;border-bottom:1px solid #f1f1f1}
+    tbody tr:last-child td{border-bottom:0}
+    .note{color:var(--muted);font-size:13px;margin-top:8px}
+    .empty{padding:20px;border-radius:8px;background:var(--card);border:1px dashed #eee;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <h2>CSV Viewer</h2>
+  <div class="u-row">
+    <input type="file" id="csvFile" accept=".csv" />
+    <button id="clearBtn" disabled>Clear</button>
+  </div>
+  <div id="columnSelector" style="display:none;">
+    <strong>Select columns to show</strong>
+    <div class="cols" id="colsContainer" style="margin-top:8px"></div>
+    <div style="margin-top:12px">
+      <button id="showBtn">Show Table</button>
+    </div>
+  </div>
+
+  <div id="tableWrap"></div>
+  <div class="note">Tip: this viewer strips surrounding double quotes from fields. It supports commas inside quoted fields.</div>
+
+  <script>
+    let parsedData = [];
+
+    const csvFile = document.getElementById('csvFile');
+    const columnSelector = document.getElementById('columnSelector');
+    const colsContainer = document.getElementById('colsContainer');
+    const showBtn = document.getElementById('showBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const tableWrap = document.getElementById('tableWrap');
+
+    csvFile.addEventListener('change', function(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const text = e.target.result;
+        parsedData = parseCSV(text);
+        if (!parsedData.length) {
+          showEmpty('No rows found in the CSV.');
+          return;
+        }
+        showColumnSelector(parsedData[0]);
+        clearBtn.disabled = false;
+      };
+      reader.readAsText(file);
+    });
+
+    clearBtn.addEventListener('click', () => {
+      parsedData = [];
+      csvFile.value = '';
+      columnSelector.style.display = 'none';
+      tableWrap.innerHTML = '';
+      clearBtn.disabled = true;
+    });
+
+    // Robust-ish CSV splitter: splits on commas not inside quotes
+    function splitRow(row) {
+      // regex: match commas that are not inside quotes
+      return row.split(/,(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/);
+    }
+
+    function parseCSV(text) {
+      // Normalize line endings and remove any trailing empty lines
+      const rows = text.split(/\r?\n/).filter(r => r.trim() !== "");
+      // Map rows to arrays of columns, trimming and removing surrounding quotes
+      return rows.map(row => splitRow(row).map(col => {
+        // trim whitespace
+        let v = col.trim();
+        // remove surrounding double quotes if present
+        if (v.startsWith('"') && v.endsWith('"')) {
+          v = v.slice(1, -1);
+          // unescape doubled quotes inside quoted field
+          v = v.replace(/""/g, '"');
+        }
+        // also remove stray quotes anywhere
+        v = v.replace(/\"/g, '"');
+        return v;
+      }));
+    }
+
+    function showColumnSelector(headerRow) {
+      colsContainer.innerHTML = '';
+      headerRow.forEach((col, index) => {
+        const id = `col_${index}`;
+        const chip = document.createElement('label');
+        chip.className = 'col-chip';
+        chip.innerHTML = `\n          <input type="checkbox" id="col_${index}" value="${index}" ${index === 0 ? 'checked' : ''} /> <span>${col || ('Column ' + (index+1))}</span>\n        `;
+        colsContainer.appendChild(chip);
+      });
+
+      columnSelector.style.display = 'block';
+    }
+
+    function showEmpty(msg) {
+      tableWrap.innerHTML = `<div class="empty">${msg}</div>`;
+    }
+
+    function displayTable() {
+      const checkedCols = [...document.querySelectorAll('#colsContainer input[type=checkbox]:checked')].map(cb => parseInt(cb.value));
+      if (!checkedCols.length) {
+        showEmpty('No columns selected — pick at least one column.');
+        return;
+      }
+
+      // Build table
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const tbody = document.createElement('tbody');
+
+      // Header row
+      const headerRow = document.createElement('tr');
+      checkedCols.forEach(ci => {
+        const th = document.createElement('th');
+        th.textContent = parsedData[0][ci] || '';
+        headerRow.appendChild(th);
+      });
+      thead.appendChild(headerRow);
+
+      // Data rows
+      for (let r = 1; r < parsedData.length; r++) {
+        const tr = document.createElement('tr');
+        checkedCols.forEach(ci => {
+          const td = document.createElement('td');
+          td.textContent = parsedData[r][ci] || '';
+          if (ci === 0) {
+            td.style.cursor = 'pointer';
+            td.title = 'Click to copy';
+            td.addEventListener('click', () => {
+              navigator.clipboard.writeText(td.textContent);
+              td.style.background = '#e6f4ff';
+              setTimeout(()=> td.style.background = '', 300);
+            });
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+
+      table.appendChild(thead);
+      table.appendChild(tbody);
+
+      tableWrap.innerHTML = '';
+      tableWrap.appendChild(table);
+      // scroll to table
+      table.scrollIntoView({behavior:'smooth'});
+    }
+
+    showBtn.addEventListener('click', displayTable);
+
+  </script>
+</body>
+</html>
